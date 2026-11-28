@@ -4,7 +4,7 @@ GrassKeeper — Complete stdlib-only Python drop-in server & renderer.
 Integrates "The Groundsman's Inspection Sheet" (archival cream paper, Newsreader +
 IBM Plex Mono, top-down 600x380 SVG survey, ?preview= modes, knockdown KEEP OFF
 sign, Trespass Citation) with a zero-dependency vanilla JS 3D Front Yard canvas,
-3 session-randomized chain trails (GIWA Sepolia, Ethereum, BSC), and procedural
+3 session-randomized chain trails (GIWA Sepolia, Base Sepolia, ETH Sepolia), and procedural
 Web Audio nature ambience.
 
 Zero external Python packages. Zero external JS libraries. Only Google Fonts.
@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 # =============================================================================
-# CHAIN CONFIGURATION (GIWA Sepolia, Ethereum Mainnet, BSC)
+# CHAIN CONFIGURATION (GIWA Sepolia, Base Sepolia, ETH Sepolia)
 # =============================================================================
 WALLET_ADDRESS = os.environ.get(
     "GRASSKEEPER_WALLET",
@@ -38,16 +38,16 @@ CHAINS = [
         "aliases": ("giwa sepolia", "giwa_sepolia", "giwa"),
     },
     {
-        "key": "Ethereum",
-        "short": "ETH",
-        "explorer": "https://etherscan.io/address/",
-        "aliases": ("ethereum", "eth", "ethereum mainnet", "eth_mainnet"),
+        "key": "Base Sepolia",
+        "short": "BASE",
+        "explorer": "https://sepolia.basescan.org/address/",
+        "aliases": ("base sepolia", "base_sepolia", "base"),
     },
     {
-        "key": "BSC",
-        "short": "BSC",
-        "explorer": "https://bscscan.com/address/",
-        "aliases": ("bsc", "bnb", "bnb smart chain", "bsc_mainnet"),
+        "key": "ETH Sepolia",
+        "short": "ETH",
+        "explorer": "https://sepolia.etherscan.io/address/",
+        "aliases": ("eth sepolia", "eth_sepolia", "ethereum sepolia", "sepolia", "eth"),
     },
 ]
 
@@ -87,20 +87,20 @@ PREVIEW_PRESETS = {
         "height": 36,
         "moisture": 56,
         "damage": 74,
-        "last_chain": "Ethereum",
-        "tx_by_chain": {"GIWA Sepolia": 3, "Ethereum": 3, "BSC": 1},
-        "active_mud_by_chain": {"GIWA Sepolia": 8, "Ethereum": 9, "BSC": 4},
+        "last_chain": "Base Sepolia",
+        "tx_by_chain": {"GIWA Sepolia": 3, "Base Sepolia": 3, "ETH Sepolia": 1},
+        "active_mud_by_chain": {"GIWA Sepolia": 8, "Base Sepolia": 9, "ETH Sepolia": 4},
         "totals": {"tramples": 7, "waters": 2, "mows": 1, "reseeds": 0},
         "diary": [
             {
                 "t": "PREVIEW",
                 "kind": "trample",
-                "text": "Mainnet gas fees and you still chose to walk straight across my front yard. Sign knocked flat into the mud.",
+                "text": "Three transactions on Base Sepolia before noon. My front yard is not your personal crosswalk—sign knocked flat into the mud.",
             },
             {
                 "t": "PREVIEW",
                 "kind": "trample",
-                "text": "GIWA Sepolia and BSC both left fresh bootprints. Three separate trails ruining an honest morning's mow.",
+                "text": "GIWA Sepolia and ETH Sepolia both left fresh bootprints. Three separate testnet trails ruining an honest morning's mow.",
             },
         ],
     },
@@ -110,8 +110,8 @@ PREVIEW_PRESETS = {
         "moisture": 15,
         "damage": 12,
         "last_chain": "GIWA Sepolia",
-        "tx_by_chain": {"GIWA Sepolia": 1, "Ethereum": 0, "BSC": 0},
-        "active_mud_by_chain": {"GIWA Sepolia": 3, "Ethereum": 0, "BSC": 0},
+        "tx_by_chain": {"GIWA Sepolia": 1, "Base Sepolia": 0, "ETH Sepolia": 0},
+        "active_mud_by_chain": {"GIWA Sepolia": 3, "Base Sepolia": 0, "ETH Sepolia": 0},
         "totals": {"tramples": 1, "waters": 1, "mows": 1, "reseeds": 0},
         "diary": [
             {
@@ -127,14 +127,14 @@ PREVIEW_PRESETS = {
         "moisture": 64,
         "damage": 0,
         "last_chain": None,
-        "tx_by_chain": {"GIWA Sepolia": 0, "Ethereum": 0, "BSC": 0},
-        "active_mud_by_chain": {"GIWA Sepolia": 0, "Ethereum": 0, "BSC": 0},
+        "tx_by_chain": {"GIWA Sepolia": 0, "Base Sepolia": 0, "ETH Sepolia": 0},
+        "active_mud_by_chain": {"GIWA Sepolia": 0, "Base Sepolia": 0, "ETH Sepolia": 0},
         "totals": {"tramples": 0, "waters": 3, "mows": 0, "reseeds": 0},
         "diary": [
             {
                 "t": "PREVIEW",
                 "kind": "mow",
-                "text": "Suspiciously quiet across GIWA, Ethereum, and BSC. The dandelions are staging a coup—fetching the mower.",
+                "text": "Suspiciously quiet across GIWA, Base, and ETH Sepolia. The dandelions are staging a coup—fetching the mower.",
             }
         ],
     },
@@ -315,8 +315,8 @@ def render_topdown_svg(state: dict) -> str:
     # Trample mud & bootprints per chain
     chain_paths = {
         "GIWA Sepolia": ((95, 336), (175, 195), (235, 58), "#5E4126", "#422B16"),
-        "Ethereum": ((260, 336), (345, 190), (425, 58), "#7A4232", "#592D21"),
-        "BSC": ((430, 336), (485, 195), (520, 62), "#58626B", "#343D45"),
+        "Base Sepolia": ((260, 336), (345, 190), (425, 58), "#4B5D6B", "#2F3D48"),
+        "ETH Sepolia": ((430, 336), (485, 195), (520, 62), "#7A4232", "#592D21"),
     }
     if damage > 0:
         mud_map = state["active_mud_by_chain"]
@@ -756,7 +756,7 @@ def render_page(
     <noscript><style>#yard-3d-wrap{{display:none}}#yard-2d-wrap{{display:block}}</style></noscript>
     <div class="plate-cap">
       <span>FIG. 1 — FRONT YARD SURVEY · HEALTH {state["health"]} · HEIGHT {state["height"]} · MOISTURE {state["moisture"]} · DAMAGE {state["damage"]}</span>
-      <span>GIWA · ETH · BSC</span>
+      <span>GIWA · BASE · ETH</span>
     </div>
   </section>
 
@@ -980,11 +980,11 @@ def render_page(
     sessionSeed = Math.floor(Math.random() * 900000) + 1000;
   }}
 
-  // 3 distinct randomized Bezier trails for GIWA Sepolia, Ethereum, BSC
+  // 3 distinct randomized Bezier trails for GIWA Sepolia, Base Sepolia, ETH Sepolia
   const CHAIN_MUD = {{
-    'GIWA Sepolia': {{ mud: 'rgba(92,62,36,0.68)', boot: '#422B16' }},
-    'Ethereum':     {{ mud: 'rgba(118,58,42,0.68)', boot: '#592B1E' }},
-    'BSC':          {{ mud: 'rgba(78,86,92,0.66)',  boot: '#323A42' }}
+    'GIWA Sepolia': {{ mud: 'rgba(92,62,36,0.68)',  boot: '#422B16' }},
+    'Base Sepolia': {{ mud: 'rgba(66,78,92,0.66)',  boot: '#2F3B47' }},
+    'ETH Sepolia':  {{ mud: 'rgba(118,58,42,0.68)', boot: '#592B1E' }}
   }};
 
   function buildSessionTrails(seed) {{
@@ -1000,8 +1000,8 @@ def render_page(
     }}
     return {{
       'GIWA Sepolia': corridors[0],
-      'Ethereum':     corridors[1],
-      'BSC':          corridors[2]
+      'Base Sepolia': corridors[1],
+      'ETH Sepolia':  corridors[2]
     }};
   }}
 
@@ -1238,7 +1238,7 @@ def render_page(
       }});
     }}
 
-    // 3. Mud & 3D Footprints for all 3 chains (GIWA Sepolia, Ethereum, BSC)
+    // 3. Mud & 3D Footprints for all 3 chains (GIWA Sepolia, Base Sepolia, ETH Sepolia)
     const activeFlies = [];
     if (STATE.damage > 0) {{
       const mudMap = STATE.active_mud_by_chain || {{}};
@@ -1404,15 +1404,15 @@ def load_state_file(path: str = STATE_FILE) -> dict:
             "height": 32,
             "moisture": 72,
             "damage": 0,
-            "nonces": {"GIWA Sepolia": 0, "Ethereum": 0, "BSC": 0},
+            "nonces": {"GIWA Sepolia": 0, "Base Sepolia": 0, "ETH Sepolia": 0},
             "last_chain": None,
-            "tx_by_chain": {"GIWA Sepolia": 0, "Ethereum": 0, "BSC": 0},
+            "tx_by_chain": {"GIWA Sepolia": 0, "Base Sepolia": 0, "ETH Sepolia": 0},
             "totals": {"tramples": 0, "waters": 0, "mows": 0, "reseeds": 0},
             "diary": [
                 {
                     "t": "BOOT",
                     "kind": "boot",
-                    "text": "Fresh sod laid across the front yard. Watching GIWA Sepolia, Ethereum, and BSC.",
+                    "text": "Fresh sod laid across the front yard. Watching GIWA Sepolia, Base Sepolia, and ETH Sepolia.",
                 }
             ],
             "ticks": 0,
