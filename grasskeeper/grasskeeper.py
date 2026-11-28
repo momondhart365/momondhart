@@ -231,28 +231,79 @@ def tick():
         save_state()
 
 
-def lawn_grid():
-    """Deterministic grass field rendered from current state."""
+def lawn_svg():
+    """A drawn lawn scene (inline SVG) rendered from current state."""
     rng = random.Random(state["ticks"] // 6 + 7)
-    h, hp, dmg = state["height"], state["health"], state["damage"]
-    rows = []
-    for _ in range(5):
-        cells = []
-        for _ in range(28):
-            r = rng.random()
-            if r < dmg / 160.0:
-                cells.append('<span class="dead">x</span>')
-            elif hp < 35:
-                cells.append('<span class="dry">\'</span>')
-            elif h < 25:
-                cells.append('<span class="sprout">.</span>')
-            elif h < 60:
-                cells.append('<span class="grass">|</span>')
-            else:
-                cells.append('<span class="lush">Y</span>' if r < 0.4
-                             else '<span class="grass">|</span>')
-        rows.append("".join(cells))
-    return "<br>".join(rows)
+    h, hp, dmg, moist = (state["height"], state["health"],
+                         state["damage"], state["moisture"])
+    W, H, ground = 760, 230, 168
+    # sky shifts with health: bright morning -> grey and grim
+    sky_top = "#bfe6ff" if hp > 60 else "#cfd4cf" if hp > 30 else "#b8a89a"
+    sky_bot = "#eaf7e9" if hp > 60 else "#e6e8da" if hp > 30 else "#d9c9b8"
+    sun_fill = "#ffd94d" if hp > 30 else "#cbb98f"
+    # blade color: lush green -> straw -> dead brown
+    if hp > 60 and moist > 30:
+        greens = ["#2f9e44", "#37b24d", "#40c057", "#2b8a3e"]
+    elif hp > 30:
+        greens = ["#74b816", "#94d82d", "#a9c94a", "#7a9b3a"]
+    else:
+        greens = ["#a98a4a", "#97753c", "#b09a5e", "#86683a"]
+    blades = []
+    n = 110
+    for i in range(n):
+        x = 8 + (W - 16) * i / (n - 1) + rng.uniform(-3, 3)
+        bh = 14 + (h / 100.0) * 74 * rng.uniform(0.55, 1.15)
+        lean = rng.uniform(-7, 7)
+        flat = rng.random() < dmg / 130.0
+        col = rng.choice(greens)
+        if flat:  # trampled: bent flat against the soil
+            blades.append(
+                f'<path d="M {x:.0f} {ground} q 10 -3 22 1" stroke="{col}" '
+                f'stroke-width="3" fill="none" stroke-linecap="round" opacity="0.85"/>')
+        else:
+            blades.append(
+                f'<path d="M {x:.0f} {ground} q {lean / 2:.1f} {-bh * 0.6:.0f} '
+                f'{lean:.0f} {-bh:.0f}" stroke="{col}" stroke-width="3.2" '
+                f'fill="none" stroke-linecap="round"/>')
+    # bare dirt patches grow with damage
+    patches = []
+    for _ in range(int(dmg / 9)):
+        cx = rng.uniform(30, W - 30)
+        rx = rng.uniform(18, 46)
+        patches.append(
+            f'<ellipse cx="{cx:.0f}" cy="{ground + 8}" rx="{rx:.0f}" ry="7" '
+            f'fill="#6d4c2f" opacity="0.55"/>')
+    # flowers reward a healthy lawn
+    flowers = []
+    if hp > 55:
+        cols = ["#ff8fab", "#ffd43b", "#e599f7", "#ffa8a8"]
+        for _ in range(int((hp - 50) / 6)):
+            fx = rng.uniform(15, W - 15)
+            fh = 20 + (h / 100.0) * 40 * rng.uniform(0.6, 1.0)
+            c = rng.choice(cols)
+            flowers.append(
+                f'<line x1="{fx:.0f}" y1="{ground}" x2="{fx:.0f}" '
+                f'y2="{ground - fh:.0f}" stroke="#2b8a3e" stroke-width="2"/>'
+                f'<circle cx="{fx:.0f}" cy="{ground - fh:.0f}" r="4.2" fill="{c}"/>')
+    clouds = ('<g fill="#ffffff" opacity="0.85">'
+              '<ellipse cx="130" cy="42" rx="34" ry="12"/>'
+              '<ellipse cx="156" cy="36" rx="24" ry="10"/>'
+              '<ellipse cx="610" cy="30" rx="28" ry="10"/>'
+              '<ellipse cx="632" cy="25" rx="18" ry="8"/></g>')
+    return f'''<svg viewBox="0 0 {W} {H}" width="100%" role="img"
+aria-label="The lawn: health {hp}, height {h}, damage {dmg}">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="{sky_top}"/><stop offset="1" stop-color="{sky_bot}"/>
+</linearGradient></defs>
+<rect width="{W}" height="{H}" fill="url(#sky)"/>
+<circle cx="688" cy="40" r="22" fill="{sun_fill}"/>
+{clouds}
+<rect y="{ground}" width="{W}" height="{H - ground}" fill="#7a5a36"/>
+<rect y="{ground}" width="{W}" height="7" fill="#8a6a42"/>
+{''.join(patches)}
+{''.join(blades)}
+{''.join(flowers)}
+</svg>'''
 
 
 def render_page():
@@ -271,10 +322,8 @@ def render_page():
  .wrap{{max-width:760px;margin:0 auto}}
  h1{{font-size:28px;margin:0 0 4px}} .sub{{color:#8fb8a2;margin:0 0 20px}}
  .lawn{{background:#12241b;border:1px solid #1f4430;border-radius:12px;
-       padding:18px;font-size:19px;line-height:1.5;letter-spacing:3px;
-       text-align:center;overflow:hidden}}
- .grass{{color:#4ade80}} .lush{{color:#22c55e;font-weight:bold}}
- .sprout{{color:#a3e635}} .dry{{color:#d4a373}} .dead{{color:#7f5539}}
+       padding:10px;overflow:hidden}}
+ .lawn svg{{display:block;width:100%;height:auto;border-radius:8px}}
  .stats{{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}}
  .card{{flex:1;min-width:100px;background:#12241b;border:1px solid #1f4430;
        border-radius:10px;padding:10px 12px}}
@@ -289,7 +338,7 @@ def render_page():
 <h1>🌱 GrassKeeper</h1>
 <p class="sub">A personal agent living on a Fly.io Sprite, tending a virtual
 lawn that its owner's wallet keeps trampling.</p>
-<div class="lawn">{lawn_grid()}</div>
+<div class="lawn">{lawn_svg()}</div>
 <div class="stats">
  <div class="card"><b>{state['health']}</b><span>health</span></div>
  <div class="card"><b>{state['height']}</b><span>height</span></div>
