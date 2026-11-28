@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import grasskeeper_page  # page renderer (Inspection Sheet + 3D yard), Gemini-built
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_PATH = os.path.join(HERE, "state.json")
 
@@ -97,6 +99,7 @@ def default_state():
         "nonces": {},        # chain name -> last seen transaction count
         "last_chain": None,  # chain name of the most recent trample
         "tx_by_chain": {},   # chain name -> lifetime trample count
+        "active_mud_by_chain": {},  # chain name -> mud not yet cleaned by a reseed
         "ticks": 0,
         "totals": {"tramples": 0, "waters": 0, "mows": 0, "reseeds": 0},
         "diary": [],
@@ -206,6 +209,8 @@ def tick():
                 state["last_chain"] = chain_name
                 state["tx_by_chain"][chain_name] = \
                     state["tx_by_chain"].get(chain_name, 0) + delta
+                state["active_mud_by_chain"][chain_name] = \
+                    state["active_mud_by_chain"].get(chain_name, 0) + 3 * delta
 
         if trampled:
             state["totals"]["tramples"] += trampled
@@ -229,6 +234,7 @@ def tick():
             state["damage"] = 15
             state["height"] = 12
             state["moisture"] = max(state["moisture"], 45)
+            state["active_mud_by_chain"] = {}
             state["totals"]["reseeds"] += 1
             diary("reseed", "trample damage hit critical level; agent reseeded "
                             "the lawn; damage reset to 15/100")
@@ -839,8 +845,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.dumps(state, indent=1).encode()
                 ctype = "application/json"
             else:
-                pst, pkey = apply_preview(self.path)
-                body = render_page(pst, pkey).encode()
+                pmode = (parse_qs(urlparse(self.path).query)
+                         .get("preview") or [None])[0]
+                body = grasskeeper_page.render_page(
+                    state, wallet=WALLET, preview_mode=pmode).encode()
                 ctype = "text/html; charset=utf-8"
         self.send_response(200)
         self.send_header("Content-Type", ctype)
