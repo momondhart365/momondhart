@@ -12,6 +12,7 @@ Read-only public data only: no private keys, no signing, ever.
 Stdlib only. State persists in state.json next to this file.
 """
 
+import copy
 import json
 import os
 import random
@@ -19,6 +20,7 @@ import threading
 import time
 import urllib.request
 from datetime import datetime, timezone
+from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -32,6 +34,12 @@ CHAINS = [
     ("Ethereum", "https://ethereum-rpc.publicnode.com"),
     ("BSC", "https://bsc-dataseed.binance.org"),
 ]
+# chain name -> (short label for the fallen sign, explorer address URL prefix)
+CHAIN_META = {
+    "GIWA Sepolia": ("GIWA", "https://sepolia-explorer.giwa.io/address/"),
+    "Ethereum": ("ETH", "https://etherscan.io/address/"),
+    "BSC": ("BSC", "https://bscscan.com/address/"),
+}
 TICK_SECONDS = 60
 
 # Sprites Connector (OpenRouter, bring-your-own-key). The gateway
@@ -87,6 +95,8 @@ def default_state():
         "damage": 0,         # 0..100
         "health": 100,       # derived, stored for display
         "nonces": {},        # chain name -> last seen transaction count
+        "last_chain": None,  # chain name of the most recent trample
+        "tx_by_chain": {},   # chain name -> lifetime trample count
         "ticks": 0,
         "totals": {"tramples": 0, "waters": 0, "mows": 0, "reseeds": 0},
         "diary": [],
@@ -110,6 +120,10 @@ def load_state():
         if state.get("v") != 2:   # older shape: start the lawn fresh
             state = default_state()
             save_state()
+        else:                     # backfill keys added by newer versions
+            merged = default_state()
+            merged.update(state)
+            state = merged
     else:
         state = default_state()
         save_state()
@@ -186,8 +200,12 @@ def tick():
             prev = state["nonces"].get(chain_name)
             state["nonces"][chain_name] = nonce
             if prev is not None and nonce > prev:
-                trampled += nonce - prev
-                hits.append(f"{nonce - prev} on {chain_name}")
+                delta = nonce - prev
+                trampled += delta
+                hits.append(f"{delta} on {chain_name}")
+                state["last_chain"] = chain_name
+                state["tx_by_chain"][chain_name] = \
+                    state["tx_by_chain"].get(chain_name, 0) + delta
 
         if trampled:
             state["totals"]["tramples"] += trampled
@@ -411,6 +429,31 @@ def lawn_svg():
         parts.append(f'<text x="{X0 + 8}" y="{Y1 - 10}" font-family="IBM Plex Mono, monospace" '
                      f'font-size="10" fill="#FAF7F0" letter-spacing="1">&#10003; PRIME TURF</text>')
 
+    # --- the KEEP OFF THE GRASS sign: stands until the trampling knocks it flat
+    last = state.get("last_chain")
+    short = CHAIN_META.get(last, ("GIWA", ""))[0] if last else "GIWA"
+    if dmg >= 45:
+        parts.append(
+            '<ellipse cx="118" cy="331" rx="34" ry="5" fill="#765638" opacity="0.75"/>'
+            '<g transform="rotate(38 104 330)">'
+            '<rect x="101.5" y="300" width="5" height="30" fill="#8a6a42" stroke="#5C4632" stroke-width="0.75"/>'
+            '<rect x="82" y="272" width="44" height="29" fill="#FAF7F0" stroke="#1C231B" stroke-width="1.4"/>'
+            '<text x="104" y="285" font-family="IBM Plex Mono, monospace" font-size="7.5" '
+            'fill="#1C231B" text-anchor="middle" letter-spacing="0.5">KEEP OFF</text>'
+            '<text x="104" y="295" font-family="IBM Plex Mono, monospace" font-size="7.5" '
+            'fill="#1C231B" text-anchor="middle" letter-spacing="0.5">THE GRASS</text></g>'
+            f'<text x="140" y="322" font-family="IBM Plex Mono, monospace" font-size="8.5" '
+            f'fill="#B83A2D" letter-spacing="1">KNOCKED FLAT &#183; {short}</text>')
+    else:
+        parts.append(
+            '<ellipse cx="104" cy="330" rx="17" ry="3" fill="#000000" opacity="0.18"/>'
+            '<rect x="101.5" y="300" width="5" height="30" fill="#8a6a42" stroke="#5C4632" stroke-width="0.75"/>'
+            '<rect x="82" y="272" width="44" height="29" fill="#FAF7F0" stroke="#1C231B" stroke-width="1.4"/>'
+            '<text x="104" y="285" font-family="IBM Plex Mono, monospace" font-size="7.5" '
+            'fill="#1C231B" text-anchor="middle" letter-spacing="0.5">KEEP OFF</text>'
+            '<text x="104" y="295" font-family="IBM Plex Mono, monospace" font-size="7.5" '
+            'fill="#1C231B" text-anchor="middle" letter-spacing="0.5">THE GRASS</text>')
+
     # --- plate cartouche
     parts.append(
         '<rect x="478" y="330" width="106" height="38" fill="#FAF7F0" stroke="#1C231B"/>'
@@ -512,7 +555,35 @@ def _vital_notes():
     return health, height, moisture, damage
 
 
-def render_page():
+def render_citation():
+    """A trespass ticket, issued per chain, above the diary's newest entry."""
+    tx = state["totals"]["tramples"]
+    if tx <= 0 and state["damage"] <= 0:
+        return ""
+    by = state.get("tx_by_chain") or {}
+    rows = []
+    for name, _rpc in CHAINS:
+        count = by.get(name, 0)
+        if not count:
+            continue
+        url = CHAIN_META[name][1] + WALLET
+        rows.append(f'<div class="cite-row"><span>{name.upper()}</span>'
+                    f'<span>{count} count(s)</span>'
+                    f'<span><a href="{url}" target="_blank" rel="noopener">'
+                    f'view on explorer</a></span></div>')
+    if not rows and tx > 0:
+        rows.append(f'<div class="cite-row"><span>ALL CHAINS</span>'
+                    f'<span>{tx} count(s)</span><span></span></div>')
+    last = state.get("last_chain") or "&mdash;"
+    short = WALLET[:6] + "&hellip;" + WALLET[-4:]
+    return f"""<section class="citation">
+<div class="cite-head"><span>&#9873; Trespass Citation</span><span>No. {tx:03d}</span></div>
+<div class="cite-body">Issued to wallet <b>{short}</b> for repeated trespass
+upon the plot. Latest offence recorded on <b>{last}</b>. Counts by chain:</div>
+{"".join(rows)}</section>"""
+
+
+def _render_page_inner():
     t = state["totals"]
     hp, h, dmg, moist = (state["health"], state["height"],
                          state["damage"], state["moisture"])
@@ -620,6 +691,26 @@ def render_page():
  @media (max-width:439px){{.row{{grid-template-columns:1fr;gap:3px}}}}
  .signoff{{text-align:right;font-style:italic;color:var(--muted);
        font-size:.9rem;margin-top:12px}}
+ .citation{{border:1.5px dashed var(--alert);background:#FDF6F2;
+       padding:10px 12px;margin:13px 0 2px;
+       font-family:'IBM Plex Mono',monospace}}
+ .cite-head{{display:flex;justify-content:space-between;font-weight:600;
+       font-size:12px;letter-spacing:.06em;color:var(--alert);
+       text-transform:uppercase}}
+ .cite-body{{font-size:11px;line-height:1.55;margin-top:6px}}
+ .cite-row{{display:flex;justify-content:space-between;gap:8px;font-size:11px;
+       border-top:1px solid #EAD9CF;padding-top:5px;margin-top:5px}}
+ .cite-row a{{color:var(--water)}}
+ .pv-banner{{max-width:680px;margin:0 auto 10px;background:var(--alert);
+       color:var(--sheet);font-family:'IBM Plex Mono',monospace;font-weight:600;
+       font-size:11px;letter-spacing:.06em;text-align:center;padding:6px 10px}}
+ .pv-banner a{{color:var(--sheet)}}
+ .pv-bar{{display:flex;flex-wrap:wrap;gap:4px;align-items:center;
+       font-family:'IBM Plex Mono',monospace;font-size:10.5px;font-weight:500;
+       color:var(--muted);letter-spacing:.06em;padding:9px 0 0}}
+ .pv-link{{color:var(--ink);text-decoration:none;padding:3px 7px;
+       border:1px solid var(--rule)}}
+ .pv-link.active{{background:var(--ink);color:var(--sheet);border-color:var(--ink)}}
  footer{{border-top:3px double var(--ink);margin-top:16px;padding-top:12px;
        display:grid;grid-template-columns:1.2fr 1fr;gap:16px;font-size:.92rem;
        line-height:1.5}}
@@ -650,6 +741,7 @@ def render_page():
 </div>
 <div class="loghead"><span>Groundsman&rsquo;s Log</span>
 <span>Temperament: <span style="color:{temp_color}">{temp_word}</span></span></div>
+{render_citation()}
 {lead_html}
 {log_rows}
 <div class="signoff">— Logged automatically after {state['ticks']}m on duty. Do not step on the edging.</div>
@@ -666,6 +758,80 @@ TENDING SINCE {state['started_at']}</div>
 </footer></div></body></html>"""
 
 
+# --- Inspection previews: ?preview=trampled|parched|overgrown renders the
+# sheet from a simulated state, so every condition can be shown on demand.
+PREVIEW_PRESETS = {
+    "trampled": {
+        "fields": {"health": 42, "height": 34, "moisture": 58, "damage": 74},
+        "totals": {"tramples": 9, "waters": 3, "mows": 1, "reseeds": 1},
+        "last_chain": "GIWA Sepolia",
+        "tx_by_chain": {"GIWA Sepolia": 6, "Ethereum": 2, "BSC": 1},
+        "diary": {"t": "PREVIEW", "kind": "trample",
+                  "text": "Three transactions on GIWA Sepolia before noon. "
+                          "My turf is not your personal crosswalk."},
+    },
+    "parched": {
+        "fields": {"health": 51, "height": 28, "moisture": 14, "damage": 10},
+        "totals": {"tramples": 2, "waters": 5, "mows": 2, "reseeds": 0},
+        "last_chain": "GIWA Sepolia",
+        "tx_by_chain": {"GIWA Sepolia": 2},
+        "diary": {"t": "PREVIEW", "kind": "water",
+                  "text": "Soil cracking like cheap pottery. Opening the "
+                          "valves before the whole plot turns to hay."},
+    },
+    "overgrown": {
+        "fields": {"health": 84, "height": 91, "moisture": 66, "damage": 0},
+        "totals": {"tramples": 0, "waters": 1, "mows": 0, "reseeds": 0},
+        "last_chain": None,
+        "tx_by_chain": {},
+        "diary": {"t": "PREVIEW", "kind": "mow",
+                  "text": "Suspiciously quiet wallet. The dandelions are "
+                          "staging a coup; fetching the mower."},
+    },
+}
+
+
+def apply_preview(path):
+    """Return (simulated_state, key) for a valid ?preview=, else (None, None)."""
+    key = (parse_qs(urlparse(path).query).get("preview") or [None])[0]
+    if key not in PREVIEW_PRESETS:
+        return None, None
+    p = PREVIEW_PRESETS[key]
+    st = copy.deepcopy(state)
+    st.update(p["fields"])
+    st["totals"].update(p["totals"])
+    st["last_chain"] = p["last_chain"]
+    st["tx_by_chain"] = dict(p["tx_by_chain"])
+    st["diary"] = [p["diary"]] + st["diary"]
+    return st, key
+
+
+def render_page(preview_state=None, preview_key=None):
+    global state
+    if preview_state is None:
+        return _render_page_inner()
+    live = state
+    state = preview_state
+    try:
+        html = _render_page_inner()
+    finally:
+        state = live
+    html = html.replace('<meta http-equiv="refresh" content="30">', "")
+    links = []
+    for key, label in ((None, "LIVE"), ("trampled", "TRAMPLED"),
+                       ("parched", "PARCHED"), ("overgrown", "OVERGROWN")):
+        href = "/" if key is None else f"/?preview={key}"
+        cls = "pv-link active" if key == preview_key else "pv-link"
+        links.append(f'<a class="{cls}" href="{href}">{label}</a>')
+    bar = ('<nav class="pv-bar"><span>INSPECT MODE:</span>' +
+           "".join(links) + "</nav>")
+    banner = ('<div class="pv-banner">SIMULATION PREVIEW &middot; NOT LIVE '
+              'STATE &middot; <a href="/">RETURN TO LIVE</a></div>')
+    html = html.replace('<div class="sheet">', banner + '<div class="sheet">', 1)
+    html = html.replace('<div class="mast">', bar + '<div class="mast">', 1)
+    return html
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         with lock:
@@ -673,7 +839,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = json.dumps(state, indent=1).encode()
                 ctype = "application/json"
             else:
-                body = render_page().encode()
+                pst, pkey = apply_preview(self.path)
+                body = render_page(pst, pkey).encode()
                 ctype = "text/html; charset=utf-8"
         self.send_response(200)
         self.send_header("Content-Type", ctype)
