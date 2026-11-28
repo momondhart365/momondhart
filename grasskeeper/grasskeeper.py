@@ -231,137 +231,438 @@ def tick():
         save_state()
 
 
+def _lerp_hex(c1, c2, t):
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
+
+
+def _turf_color(health, moisture):
+    if health <= 50:
+        base = _lerp_hex("#8F7E56", "#6E8A4D", health / 50.0)
+    else:
+        base = _lerp_hex("#6E8A4D", "#3B6B46", (health - 50) / 50.0)
+    if moisture < 40:
+        base = _lerp_hex(base, "#B09A58", (40 - moisture) / 40.0 * 0.45)
+    return base
+
+
 def lawn_svg():
-    """A drawn lawn scene (inline SVG) rendered from current state."""
-    rng = random.Random(state["ticks"] // 6 + 7)
+    """FIG. 1 — top-down turf survey plate, drawn from current state.
+    All geometry is deterministically seeded: the plate only changes
+    when the lawn's state changes, never between refreshes."""
+    import math
     h, hp, dmg, moist = (state["height"], state["health"],
                          state["damage"], state["moisture"])
-    W, H, ground = 760, 230, 168
-    # sky shifts with health: bright morning -> grey and grim
-    sky_top = "#bfe6ff" if hp > 60 else "#cfd4cf" if hp > 30 else "#b8a89a"
-    sky_bot = "#eaf7e9" if hp > 60 else "#e6e8da" if hp > 30 else "#d9c9b8"
-    sun_fill = "#ffd94d" if hp > 30 else "#cbb98f"
-    # blade color: lush green -> straw -> dead brown
-    if hp > 60 and moist > 30:
-        greens = ["#2f9e44", "#37b24d", "#40c057", "#2b8a3e"]
-    elif hp > 30:
-        greens = ["#74b816", "#94d82d", "#a9c94a", "#7a9b3a"]
-    else:
-        greens = ["#a98a4a", "#97753c", "#b09a5e", "#86683a"]
-    blades = []
-    n = 110
-    for i in range(n):
-        x = 8 + (W - 16) * i / (n - 1) + rng.uniform(-3, 3)
-        bh = 14 + (h / 100.0) * 74 * rng.uniform(0.55, 1.15)
-        lean = rng.uniform(-7, 7)
-        flat = rng.random() < dmg / 130.0
-        col = rng.choice(greens)
-        if flat:  # trampled: bent flat against the soil
-            blades.append(
-                f'<path d="M {x:.0f} {ground} q 10 -3 22 1" stroke="{col}" '
-                f'stroke-width="3" fill="none" stroke-linecap="round" opacity="0.85"/>')
-        else:
-            blades.append(
-                f'<path d="M {x:.0f} {ground} q {lean / 2:.1f} {-bh * 0.6:.0f} '
-                f'{lean:.0f} {-bh:.0f}" stroke="{col}" stroke-width="3.2" '
-                f'fill="none" stroke-linecap="round"/>')
-    # bare dirt patches grow with damage
-    patches = []
-    for _ in range(int(dmg / 9)):
-        cx = rng.uniform(30, W - 30)
-        rx = rng.uniform(18, 46)
-        patches.append(
-            f'<ellipse cx="{cx:.0f}" cy="{ground + 8}" rx="{rx:.0f}" ry="7" '
-            f'fill="#6d4c2f" opacity="0.55"/>')
-    # flowers reward a healthy lawn
-    flowers = []
-    if hp > 55:
-        cols = ["#ff8fab", "#ffd43b", "#e599f7", "#ffa8a8"]
-        for _ in range(int((hp - 50) / 6)):
-            fx = rng.uniform(15, W - 15)
-            fh = 20 + (h / 100.0) * 40 * rng.uniform(0.6, 1.0)
-            c = rng.choice(cols)
-            flowers.append(
-                f'<line x1="{fx:.0f}" y1="{ground}" x2="{fx:.0f}" '
-                f'y2="{ground - fh:.0f}" stroke="#2b8a3e" stroke-width="2"/>'
-                f'<circle cx="{fx:.0f}" cy="{ground - fh:.0f}" r="4.2" fill="{c}"/>')
-    clouds = ('<g fill="#ffffff" opacity="0.85">'
-              '<ellipse cx="130" cy="42" rx="34" ry="12"/>'
-              '<ellipse cx="156" cy="36" rx="24" ry="10"/>'
-              '<ellipse cx="610" cy="30" rx="28" ry="10"/>'
-              '<ellipse cx="632" cy="25" rx="18" ry="8"/></g>')
-    return f'''<svg viewBox="0 0 {W} {H}" width="100%" role="img"
-aria-label="The lawn: health {hp}, height {h}, damage {dmg}">
-<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="{sky_top}"/><stop offset="1" stop-color="{sky_bot}"/>
-</linearGradient></defs>
-<rect width="{W}" height="{H}" fill="url(#sky)"/>
-<circle cx="688" cy="40" r="22" fill="{sun_fill}"/>
-{clouds}
-<rect y="{ground}" width="{W}" height="{H - ground}" fill="#7a5a36"/>
-<rect y="{ground}" width="{W}" height="7" fill="#8a6a42"/>
-{''.join(patches)}
-{''.join(blades)}
-{''.join(flowers)}
+    tx = state["totals"]["tramples"]
+    X0, Y0, X1, Y1 = 28, 28, 572, 352   # turf rectangle inside the stones
+    parts = []
+
+    # --- drafting margin: ruler ticks + corner registration marks
+    ticks = []
+    for x in range(25, 600, 25):
+        ticks.append(f"M{x} 6v4")
+    for y in range(25, 380, 25):
+        ticks.append(f"M6 {y}h4")
+    parts.append(f'<path d="{"".join(ticks)}" stroke="#9A9282" stroke-width="1"/>')
+    for cx, cy in ((14, 14), (586, 14), (14, 366), (586, 366)):
+        parts.append(f'<path d="M{cx - 5} {cy}h10M{cx} {cy - 5}v10" '
+                     f'stroke="#5C6356" stroke-width="1"/>')
+
+    # --- flagstone border (static seed)
+    rng = random.Random(1337)
+    stones = []
+    x = X0 - 12
+    while x < X1 + 12:
+        w = rng.uniform(26, 42)
+        stones.append(f'<rect x="{x:.0f}" y="{Y0 - 12}" width="{min(w, X1 + 12 - x):.0f}" height="12"/>')
+        stones.append(f'<rect x="{x:.0f}" y="{Y1}" width="{min(w, X1 + 12 - x):.0f}" height="12"/>')
+        x += w + 2
+    y = Y0
+    while y < Y1:
+        w = rng.uniform(26, 42)
+        stones.append(f'<rect x="{X0 - 12}" y="{y:.0f}" width="12" height="{min(w, Y1 - y):.0f}"/>')
+        stones.append(f'<rect x="{X1}" y="{y:.0f}" width="12" height="{min(w, Y1 - y):.0f}"/>')
+        y += w + 2
+    parts.append(f'<g fill="#DCD5C6" stroke="#9A9282" stroke-width="0.75">'
+                 f'{"".join(stones)}</g>')
+
+    # --- base turf + mower stripes (opacity fades as grass grows)
+    base = _turf_color(hp, moist)
+    parts.append(f'<rect x="{X0}" y="{Y0}" width="{X1 - X0}" height="{Y1 - Y0}" fill="{base}"/>')
+    stripe_o = max(0.0, (70 - h) / 70.0) * 0.14
+    if stripe_o > 0.005:
+        stripes = []
+        sw = (X1 - X0) / 10.0
+        for i in range(10):
+            fill = "#FFFFFF" if i % 2 == 0 else "#000000"
+            op = stripe_o if i % 2 == 0 else stripe_o * 0.55
+            stripes.append(f'<rect x="{X0 + i * sw:.1f}" y="{Y0}" width="{sw:.1f}" '
+                           f'height="{Y1 - Y0}" fill="{fill}" opacity="{op:.3f}"/>')
+        parts.append("".join(stripes))
+
+    # --- moisture: soil cracks when dry, sprinkler arcs when soaked
+    if moist < 35:
+        rng_c = random.Random(1337)
+        segs = []
+        n_crack = int(12 + (35 - moist) / 35.0 * 13)
+        for _ in range(n_crack):
+            cx = rng_c.uniform(X0 + 18, X1 - 18)
+            cy = rng_c.uniform(Y0 + 18, Y1 - 18)
+            d = [f"M{cx:.0f} {cy:.0f}"]
+            for _ in range(3):
+                cx += rng_c.uniform(-13, 13)
+                cy += rng_c.uniform(-9, 9)
+                d.append(f"L{cx:.0f} {cy:.0f}")
+            segs.append("".join(d))
+        op = (35 - moist) / 35.0 * 0.65
+        parts.append(f'<path d="{"".join(segs)}" stroke="#6E5A3D" fill="none" '
+                     f'stroke-width="1" opacity="{op:.2f}"/>')
+    if moist > 75:
+        arcs = []
+        for cx, cy in ((X0 + 26, Y0 + 26), (X1 - 26, Y1 - 26)):
+            for r in (13, 25, 37):
+                arcs.append(f'<circle cx="{cx}" cy="{cy}" r="{r}"/>')
+            arcs.append(f'<circle cx="{cx}" cy="{cy}" r="3.2" fill="#8a6d2f" stroke="none"/>')
+        parts.append(f'<g fill="none" stroke="#2B6478" stroke-width="1.4" '
+                     f'stroke-dasharray="4 6" opacity="0.30">{"".join(arcs)}</g>')
+
+    # --- turf texture: crow's-foot tufts (static positions, state-driven size)
+    rng_t = random.Random(2024)
+    tuft_pts = [(rng_t.uniform(X0 + 8, X1 - 8), rng_t.uniform(Y0 + 8, Y1 - 8))
+                for _ in range(200)]
+    n_tuft = int(40 + h * 1.6)
+    tlen = 4 + max(0, h - 60) / 40.0 * 6
+    tsegs = []
+    for (cx, cy) in tuft_pts[:n_tuft]:
+        tsegs.append(f"M{cx - 2.6:.0f} {cy + 1:.0f}L{cx:.0f} {cy:.0f}"
+                     f"L{cx + 2.6:.0f} {cy + 1:.0f}M{cx:.0f} {cy:.0f}"
+                     f"L{cx:.0f} {cy - tlen:.0f}")
+    parts.append(f'<path d="{"".join(tsegs)}" stroke="#24402A" fill="none" '
+                 f'stroke-width="1.1" opacity="0.55"/>')
+
+    # --- overgrowth weeds
+    if h > 65:
+        rng_w = random.Random(555)
+        weeds = []
+        for _ in range(int((h - 60) / 4)):
+            cx = rng_w.uniform(X0 + 14, X1 - 14)
+            cy = rng_w.uniform(Y0 + 14, Y1 - 14)
+            weeds.append(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="3.4"/>'
+                         f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="1.3" fill="#8a6d2f"/>')
+        parts.append(f'<g fill="#C69728">{"".join(weeds)}</g>')
+
+    # --- the desire path: compacted mud + bootprints (the signature mechanic)
+    P0, P1, P2 = (70, 318), (310, 292), (528, 66)
+
+    def bez(t):
+        return ((1 - t) ** 2 * P0[0] + 2 * (1 - t) * t * P1[0] + t ** 2 * P2[0],
+                (1 - t) ** 2 * P0[1] + 2 * (1 - t) * t * P1[1] + t ** 2 * P2[1])
+
+    def bez_ang(t):
+        dx = 2 * (1 - t) * (P1[0] - P0[0]) + 2 * t * (P2[0] - P1[0])
+        dy = 2 * (1 - t) * (P1[1] - P0[1]) + 2 * t * (P2[1] - P1[1])
+        return math.degrees(math.atan2(dy, dx))
+
+    if dmg > 5:
+        mud = []
+        k = int(3 + dmg / 12)
+        for i in range(k):
+            t = 0.08 + 0.84 * (i + 0.5) / k
+            cx, cy = bez(t)
+            rx = 15 + dmg * 0.38
+            mud.append(f'<ellipse cx="{cx:.0f}" cy="{cy:.0f}" rx="{rx:.0f}" '
+                       f'ry="{rx * 0.45:.0f}"/>')
+        parts.append(f'<g fill="#765638" opacity="{0.22 + dmg / 220.0:.2f}">'
+                     f'{"".join(mud)}</g>')
+    n_boots = min(28, int(dmg * 0.35))
+    if n_boots:
+        uses = []
+        for i in range(n_boots):
+            t = (i + 0.5) / 28.0
+            cx, cy = bez(t)
+            ang = bez_ang(t)
+            side = 1 if i % 2 == 0 else -1
+            ox = math.cos(math.radians(ang + 90)) * 5.5 * side
+            oy = math.sin(math.radians(ang + 90)) * 5.5 * side
+            uses.append(f'<use href="#boot" transform="translate({cx + ox:.0f} '
+                        f'{cy + oy:.0f}) rotate({ang + 90:.0f}) scale({side} 1)"/>')
+        parts.append(f'<g fill="#4F3822" opacity="0.88">{"".join(uses)}</g>')
+    if dmg >= 60:
+        cx, cy = bez(0.5)
+        parts.append(
+            f'<rect x="{cx - 82:.0f}" y="{cy - 48:.0f}" width="164" height="96" '
+            f'fill="none" stroke="#B83A2D" stroke-width="1.6" stroke-dasharray="4 3"/>'
+            f'<line x1="{cx + 82:.0f}" y1="{cy - 48:.0f}" x2="{cx + 128:.0f}" y2="{cy - 84:.0f}" '
+            f'stroke="#B83A2D" stroke-width="1"/>'
+            f'<text x="{cx + 130:.0f}" y="{cy - 86:.0f}" font-family="IBM Plex Mono, monospace" '
+            f'font-size="10" fill="#B83A2D" letter-spacing="1">TRAMPLE ZONE</text>')
+
+    # --- reward for a prime lawn
+    if hp >= 80 and dmg <= 15:
+        rng_f = random.Random(777)
+        dots = []
+        for _ in range(14):
+            cx = rng_f.uniform(X0 + 12, X1 - 12)
+            cy = rng_f.uniform(Y0 + 12, Y1 - 12)
+            dots.append(f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="2.1" fill="#FAF7F0"/>'
+                        f'<circle cx="{cx:.0f}" cy="{cy:.0f}" r="0.8" fill="#C69728"/>')
+        parts.append("".join(dots))
+        parts.append(f'<text x="{X0 + 8}" y="{Y1 - 10}" font-family="IBM Plex Mono, monospace" '
+                     f'font-size="10" fill="#FAF7F0" letter-spacing="1">&#10003; PRIME TURF</text>')
+
+    # --- plate cartouche
+    parts.append(
+        '<rect x="478" y="330" width="106" height="38" fill="#FAF7F0" stroke="#1C231B"/>'
+        '<text x="490" y="346" font-family="IBM Plex Mono, monospace" font-size="10" '
+        'fill="#1C231B">N &#8593;</text>'
+        '<text x="490" y="360" font-family="IBM Plex Mono, monospace" font-size="10" '
+        'fill="#1C231B" letter-spacing="1">PLOT 01</text>')
+
+    return f'''<svg viewBox="0 0 600 380" width="100%" role="img"
+aria-label="Top-down survey of the lawn: health {hp}, height {h}, moisture {moist}, trample damage {dmg}">
+<defs><g id="boot"><ellipse cx="0" cy="-3.4" rx="3.1" ry="5.4"/>
+<rect x="-3" y="3.2" width="6" height="4.2" rx="1"/></g></defs>
+<rect width="600" height="380" fill="#FAF7F0"/>
+{''.join(parts)}
 </svg>'''
+
+
+KIND_STYLE = {  # diary kind -> (tag, ink colour)
+    "trample": ("TRAMPLE", "#B83A2D"),
+    "water": ("WATER", "#2B6478"),
+    "mow": ("MOW", "#3B6B46"),
+    "reseed": ("RESEED", "#C69728"),
+    "boot": ("FIRST ENTRY", "#5C6356"),
+    "quiet": ("QUIET", "#5C6356"),
+}
+
+
+def _stamp():
+    """The groundsman's rubber stamp, computed from state."""
+    hp, h, dmg, moist = (state["health"], state["height"],
+                         state["damage"], state["moisture"])
+    if dmg >= 75:
+        return "CRITICAL", "#B83A2D", True
+    if dmg >= 30:
+        return "TRAMPLED", "#B83A2D", False
+    if moist <= 25:
+        return "PARCHED", "#C69728", False
+    if h >= 85:
+        return "OVERGROWN", "#6E8A4D", False
+    if hp >= 60:
+        return "PRISTINE", "#3B6B46", False
+    return "TRAMPLED", "#B83A2D", False
+
+
+def _temperament():
+    hp, h, dmg, moist = (state["health"], state["height"],
+                         state["damage"], state["moisture"])
+    if dmg >= 60:
+        return "FUMING", "#B83A2D"
+    if moist <= 25:
+        return "PARCHED &amp; TESTY", "#C69728"
+    if h >= 75:
+        return "OVERWHELMED", "#6E8A4D"
+    if hp >= 80 and dmg < 15:
+        return "GRUDGINGLY CONTENT", "#3B6B46"
+    return "SUSPICIOUS", "#1C231B"
+
+
+def _caption():
+    hp, h, dmg, moist = (state["health"], state["height"],
+                         state["damage"], state["moisture"])
+    if dmg >= 60:
+        return "Surveyor has taped off a crime scene."
+    if moist <= 22:
+        return "Ground cracked. Rain dances required."
+    if h >= 85:
+        return "Due a mow since Tuesday."
+    if hp >= 85:
+        return "Turf in prime condition."
+    return "Turf holding. Barely."
+
+
+def _meter(label, value, color, note):
+    ticks = ("background-image:linear-gradient(to right,transparent 0,"
+             "transparent calc(25% - 1px),#FAF7F0 25%,transparent calc(25% + 1px),"
+             "transparent calc(50% - 1px),#FAF7F0 50%,transparent calc(50% + 1px),"
+             "transparent calc(75% - 1px),#FAF7F0 75%,transparent calc(75% + 1px));")
+    return f"""<div class="cell">
+<div class="cell-top"><span>{label}</span><span class="fig">{value}/100</span></div>
+<div class="meter"><div class="fill" style="width:{value}%;background:{color};{ticks}"></div></div>
+<div class="note">{note}</div></div>"""
+
+
+def _vital_notes():
+    hp, h, dmg, moist = (state["health"], state["height"],
+                         state["damage"], state["moisture"])
+    health = ("Don&rsquo;t touch it." if hp >= 90 else "Sound. Mostly." if hp >= 70
+              else "Worse for wear." if hp >= 45 else "On the sick list."
+              if hp >= 25 else "Call a priest.")
+    height = ("Freshly shorn." if h < 25 else "Respectable length." if h < 55
+              else "Getting shaggy." if h < 75 else "Knee-high." if h < 90
+              else "Jungle. Send help.")
+    moisture = ("Dust. Actual dust." if moist <= 15 else "Parched." if moist <= 30
+                else "Adequate." if moist <= 60 else "Well watered."
+                if moist <= 85 else "Bog conditions.")
+    damage = ("Untrodden. Suspicious." if dmg == 0 else "Light foot traffic."
+              if dmg < 20 else "Bootprints everywhere." if dmg < 45
+              else "A public footpath." if dmg < 70 else "Total devastation.")
+    return health, height, moisture, damage
 
 
 def render_page():
     t = state["totals"]
-    diary_html = "\n".join(
-        f'<li><span class="dt">{d["t"]}</span> {d["text"]}</li>'
-        for d in state["diary"][:14]) or "<li>The diary is still blank.</li>"
+    hp, h, dmg, moist = (state["health"], state["height"],
+                         state["damage"], state["moisture"])
+    stamp_word, stamp_color, stamp_solid = _stamp()
+    stamp_bg = stamp_color if stamp_solid else "transparent"
+    stamp_fg = "#FAF7F0" if stamp_solid else stamp_color
+    temp_word, temp_color = _temperament()
+    n_health, n_height, n_moisture, n_damage = _vital_notes()
+    updated = (state["last_tick"] or state["started_at"]).replace(
+        "2026-", "").replace(" UTC", " UTC")
+
+    entries = state["diary"][:14]
+    if entries:
+        lead = entries[0]
+        ltag, lcolor = KIND_STYLE.get(lead["kind"], ("ENTRY", "#5C6356"))
+        lead_html = f"""<div class="lead" style="border-left-color:{lcolor}">
+<div class="lead-meta">LATEST &middot; {lead['t']} &middot; [{ltag}]</div>
+<div class="lead-text">{lead['text']}</div></div>"""
+        rows = []
+        for d in entries[1:]:
+            tag, color = KIND_STYLE.get(d["kind"], ("ENTRY", "#5C6356"))
+            hhmm = d["t"][-8:-4] if len(d["t"]) >= 13 else d["t"]
+            rows.append(f"""<div class="row"><div class="row-time">{hhmm}
+<span class="dot" style="background:{color}"></span></div>
+<div class="row-text">{d['text']}</div></div>""")
+        log_rows = "\n".join(rows)
+    else:
+        lead_html = '<div class="lead"><div class="lead-text">The log is blank. Suspicious.</div></div>'
+        log_rows = ""
+
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="30">
-<title>GrassKeeper — a lawn, trampled by blockchain</title>
+<title>GrassKeeper — Municipal Turf &amp; On-Chain Trespass Survey</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&amp;family=Newsreader:ital,wght@0,400;0,600;1,400&amp;display=swap" rel="stylesheet">
 <style>
- body{{background:#0d1512;color:#dcebe2;font-family:ui-monospace,Menlo,monospace;
-      margin:0;padding:24px 16px 48px}}
- .wrap{{max-width:760px;margin:0 auto}}
- h1{{font-size:28px;margin:0 0 4px}} .sub{{color:#8fb8a2;margin:0 0 20px}}
- .lawn{{background:#12241b;border:1px solid #1f4430;border-radius:12px;
-       padding:10px;overflow:hidden}}
- .lawn svg{{display:block;width:100%;height:auto;border-radius:8px}}
- .stats{{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}}
- .card{{flex:1;min-width:100px;background:#12241b;border:1px solid #1f4430;
-       border-radius:10px;padding:10px 12px}}
- .card b{{display:block;font-size:22px;color:#4ade80}}
- .card span{{font-size:11px;color:#8fb8a2;text-transform:uppercase}}
- h2{{font-size:16px;margin:22px 0 8px;color:#a7d7bd}}
- ul{{list-style:none;padding:0}} li{{padding:7px 0;border-bottom:1px solid #1c3325}}
- .dt{{color:#6d9c84;font-size:12px;margin-right:8px}}
- footer{{color:#5f8570;font-size:12px;margin-top:26px;line-height:1.7}}
- a{{color:#4ade80}}
-</style></head><body><div class="wrap">
-<h1>🌱 GrassKeeper</h1>
-<p class="sub">A personal agent living on a Fly.io Sprite, tending a virtual
-lawn that its owner's wallet keeps trampling.</p>
-<div class="lawn">{lawn_svg()}</div>
-<div class="stats">
- <div class="card"><b>{state['health']}</b><span>health</span></div>
- <div class="card"><b>{state['height']}</b><span>height</span></div>
- <div class="card"><b>{state['moisture']}</b><span>moisture</span></div>
- <div class="card"><b>{state['damage']}</b><span>trample damage</span></div>
- <div class="card"><b>{t['tramples']}</b><span>tx tramples</span></div>
+ :root{{--paper:#F2ECE0;--sheet:#FAF7F0;--ink:#1C231B;--muted:#5C6356;
+       --rule:#D5CCB8;--alert:#B83A2D;--water:#2B6478;--turf:#3B6B46;--ochre:#C69728}}
+ *{{box-sizing:border-box}}
+ body{{background:var(--paper);color:var(--ink);margin:0;padding:18px 10px 40px;
+      font-family:'Newsreader',Georgia,'Times New Roman',serif}}
+ .sheet{{max-width:680px;margin:0 auto;background:var(--sheet);
+        border:2px solid var(--ink);outline:1px solid var(--ink);
+        outline-offset:3px;padding:20px 18px 16px}}
+ .mono{{font-family:'IBM Plex Mono',ui-monospace,Menlo,monospace}}
+ .microbar{{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;
+        font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;
+        text-transform:uppercase;color:var(--muted);
+        border-bottom:1px solid var(--rule);padding-bottom:8px}}
+ .dotlive{{display:inline-block;width:7px;height:7px;border-radius:50%;
+        background:var(--turf);margin-right:5px;vertical-align:1px}}
+ .mast{{position:relative;padding:14px 0 12px;border-bottom:2px solid var(--ink)}}
+ h1{{font-size:clamp(1.75rem,5vw,2.4rem);font-weight:600;letter-spacing:-.02em;
+     line-height:1.05;margin:0}}
+ .deck{{font-style:italic;color:var(--muted);margin:5px 0 0;font-size:1.02rem}}
+ .stamp{{position:absolute;top:10px;right:0;transform:rotate(-4deg);
+        border:2px solid {stamp_color};color:{stamp_fg};background:{stamp_bg};
+        font-family:'IBM Plex Mono',monospace;font-weight:600;font-size:13px;
+        letter-spacing:.14em;padding:5px 10px;text-transform:uppercase}}
+ @media (max-width:520px){{.stamp{{position:static;display:inline-block;margin-top:10px}}}}
+ figure{{margin:14px 0 0}}
+ .plate{{border:1px solid var(--ink);line-height:0}}
+ .plate svg{{width:100%;height:auto}}
+ figcaption{{font-family:'IBM Plex Mono',monospace;font-size:10.5px;
+        letter-spacing:.06em;text-transform:uppercase;color:var(--muted);
+        border-bottom:1px solid var(--rule);padding:7px 0}}
+ .ledger{{display:grid;grid-template-columns:1fr 1fr;margin-top:14px;
+        border-top:1px solid var(--ink);border-left:1px solid var(--ink)}}
+ .cell{{border-right:1px solid var(--ink);border-bottom:1px solid var(--ink);
+       padding:10px 12px 11px}}
+ .cell-top{{display:flex;justify-content:space-between;align-items:baseline;
+       font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;
+       text-transform:uppercase}}
+ .fig{{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}}
+ .meter{{height:5px;background:#E9E2D0;margin:8px 0 7px;position:relative}}
+ .meter .fill{{height:100%}}
+ .note{{font-style:italic;font-size:.92rem;color:var(--ink)}}
+ @media (max-width:360px){{.ledger{{grid-template-columns:1fr}}}}
+ .tally{{display:grid;grid-template-columns:repeat(5,1fr);margin-top:14px;
+        border:1px solid var(--ink)}}
+ .tally div{{padding:9px 4px 8px;text-align:center;border-right:1px solid var(--rule)}}
+ .tally div:last-child{{border-right:none}}
+ .tally b{{display:block;font-family:'IBM Plex Mono',monospace;font-size:19px;
+       font-weight:600;font-variant-numeric:tabular-nums}}
+ .tally span{{font-family:'IBM Plex Mono',monospace;font-size:9.5px;
+       letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}}
+ @media (max-width:520px){{.tally{{grid-template-columns:repeat(3,1fr)}}
+   .tally div{{border-bottom:1px solid var(--rule)}}}}
+ .loghead{{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;
+       margin-top:22px;border-bottom:2px solid var(--ink);padding-bottom:6px;
+       font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;
+       text-transform:uppercase}}
+ .lead{{border-left:3px solid var(--muted);padding:2px 0 2px 13px;margin:13px 0 4px}}
+ .lead-meta{{font-family:'IBM Plex Mono',monospace;font-size:10.5px;
+       letter-spacing:.07em;color:var(--muted);text-transform:uppercase}}
+ .lead-text{{font-style:italic;font-size:1.125rem;line-height:1.45;margin-top:4px}}
+ .row{{display:grid;grid-template-columns:76px 1fr;gap:12px;
+      border-bottom:1px solid var(--rule);padding:9px 0}}
+ .row-time{{font-family:'IBM Plex Mono',monospace;font-size:12px;color:var(--muted);
+       font-variant-numeric:tabular-nums}}
+ .dot{{display:inline-block;width:6px;height:6px;margin-left:6px;vertical-align:2px}}
+ .row-text{{font-size:.95rem;line-height:1.4}}
+ @media (max-width:439px){{.row{{grid-template-columns:1fr;gap:3px}}}}
+ .signoff{{text-align:right;font-style:italic;color:var(--muted);
+       font-size:.9rem;margin-top:12px}}
+ footer{{border-top:3px double var(--ink);margin-top:16px;padding-top:12px;
+       display:grid;grid-template-columns:1.2fr 1fr;gap:16px;font-size:.92rem;
+       line-height:1.5}}
+ footer .tech{{font-family:'IBM Plex Mono',monospace;font-size:11px;
+       color:var(--muted);line-height:1.7;word-break:break-all}}
+ footer a{{color:var(--water)}}
+ @media (max-width:520px){{footer{{grid-template-columns:1fr}}}}
+</style></head><body><div class="sheet">
+<div class="microbar"><span>Form GK-01 // Fly.io Sprite</span>
+<span><span class="dotlive"></span>Live &middot; Refresh 30s &middot; {updated}</span></div>
+<div class="mast"><h1>GRASSKEEPER</h1>
+<p class="deck">Municipal Turf &amp; On-Chain Trespass Survey.</p>
+<div class="stamp">{stamp_word}</div></div>
+<figure><div class="plate">{lawn_svg()}</div>
+<figcaption>Fig. 1 — Plot Survey (Plan View) &middot; Scale 1:25 &middot; Status: {_caption()}</figcaption></figure>
+<div class="ledger">
+{_meter("Health", hp, "#3B6B46", n_health)}
+{_meter("Height", h, "#C69728" if h >= 75 else "#3B6B46", n_height)}
+{_meter("Moisture", moist, "#2B6478", n_moisture)}
+{_meter("Trample Damage", dmg, "#B83A2D" if dmg >= 45 else "#765638", n_damage)}
 </div>
-<div class="stats">
- <div class="card"><b>{t['waters']}</b><span>waterings</span></div>
- <div class="card"><b>{t['mows']}</b><span>mowings</span></div>
- <div class="card"><b>{t['reseeds']}</b><span>reseeds</span></div>
- <div class="card"><b>{state['ticks']}</b><span>minutes on duty</span></div>
+<div class="tally">
+<div><b>{t['tramples']}</b><span>Tx Tramples</span></div>
+<div><b>{t['waters']}</b><span>Waterings</span></div>
+<div><b>{t['mows']}</b><span>Mowings</span></div>
+<div><b>{t['reseeds']}</b><span>Reseeds</span></div>
+<div><b>{state['ticks']}</b><span>Min on Duty</span></div>
 </div>
-<h2>Gardener's diary</h2>
-<ul>{diary_html}</ul>
+<div class="loghead"><span>Groundsman&rsquo;s Log</span>
+<span>Temperament: <span style="color:{temp_color}">{temp_word}</span></span></div>
+{lead_html}
+{log_rows}
+<div class="signoff">— Logged automatically after {state['ticks']}m on duty. Do not step on the edging.</div>
 <footer>
-Every minute the agent checks the owner's public wallet
-({WALLET[:10]}…{WALLET[-6:]}) on GIWA Sepolia, Ethereum and BSC — read-only,
-no keys, no signing. New transactions trample the lawn; quiet minutes let it
-grow. The agent waters, mows and reseeds on its own, and writes its diary
-through the <b>Sprites OpenRouter Connector</b>, so no API key ever enters
-this machine. State lives in a file on the Sprite's persistent disk.
-Raw state: <a href="/state.json">/state.json</a> · Tending since {state['started_at']}
+<div>Every minute, this agent inspects its owner&rsquo;s public wallet and tends
+the plot accordingly — watering, mowing, reseeding, and complaining in writing.
+Its diary is composed through the <b>Sprites OpenRouter Connector</b>, so this
+machine holds no API key of any kind. State is kept on the Sprite&rsquo;s own
+persistent disk. Raw return: <a href="/state.json">/state.json</a></div>
+<div class="tech">WALLET UNDER SURVEY<br>{WALLET}<br>
+CHAINS: GIWA SEPOLIA &middot; ETHEREUM &middot; BSC<br>
+READ-ONLY. NO KEYS. NO SIGNING.<br>
+TENDING SINCE {state['started_at']}</div>
 </footer></div></body></html>"""
 
 
